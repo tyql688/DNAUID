@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11, <4.0"
 
 [[package]]
@@ -289,15 +289,15 @@ wheels = [
 
 [[package]]
 name = "dna-builder-sdk"
-version = "0.4.1"
+version = "0.5.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "msgpack" },
     { name = "wasmtime" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/aa/68/8e895bf9b17aaf90e3d99aa46d01ef7cc57fcde8368180509d056b7a7296/dna_builder_sdk-0.4.1.tar.gz", hash = "sha256:ed1703aa43db55db56f1596f79c898a1d1b87315494b05f688610950cf8e9d11", size = 335783, upload-time = "2026-11-13T10:19:54.997Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ee/0a/1ee750e544e4bf20efbdc704e918001673a8f9effb61cab305a4310dd757/dna_builder_sdk-0.5.1.tar.gz", hash = "sha256:a3793ec2baf49b557f59f22c600a352418ee0eff153677530227392c10a031c7", size = 688683, upload-time = "2026-12-07T18:57:11.694Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/61/38/de61f80844e64b916ae97eaf2c5fc87297fea5376a52b74ab27e593d85bd/dna_builder_sdk-0.4.1-py3-none-any.whl", hash = "sha256:26e9ecf57be3e63280bca37d8779ae34caf6a9c782dff0cda5fe527c25f43b31", size = 326611, upload-time = "2026-11-13T10:19:53.258Z" },
+    { url = "https://files.pythonhosted.org/packages/0e/84/5ed861e3e18cf0ca35b82f26d706ba86afbe635b78db7fabc7c1e1322406/dna_builder_sdk-0.5.1-py3-none-any.whl", hash = "sha256:5a67f87c609ebbd9175b853a3420c4e64e2c65d05ec2013725cbc2d7096101f0", size = 678171, upload-time = "2026-12-07T18:57:09.819Z" },
 ]
 
 [[package]]
@@ -337,7 +337,7 @@ e2e = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dna-builder-sdk", specifier = ">=0.4.1" },
+    { name = "dna-builder-sdk", specifier = ">=0.5.1" },
     { name = "pycryptodome", specifier = ">=3.23.0" },
     { name = "websocket-client", specifier = ">=1.9.0" },
 ]
