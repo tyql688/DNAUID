@@ -19,7 +19,7 @@ from ..utils.dob.build import WeaponSlot
 from ..utils.dob.panel import PanelView, compute_panel
 from ..utils.dob.engine import DobEngine, DobBuildError, open_engine
 from ..utils.name_convert import id2name_data
-from ..utils.constants.constants import DOB_CDN
+from ..utils.constants.constants import DOB_CDN, DOB_WEB
 
 CHAR_BUILD_LIMIT = 10
 GRAPHQL_URL = "https://api.dna-builder.cn/graphql"
@@ -96,6 +96,8 @@ class _SkillRecord(_DobModel):
 
 
 class _CharRecord(_DobModel):
+    id: int
+    icon: str
     name: str = Field(alias="名称")
     element: str = Field(alias="属性")
     skills: list[_SkillRecord] = Field(alias="技能")
@@ -225,13 +227,18 @@ async def _query(model: type[_ModelT], query: str, variables: dict[str, str | in
         raise DobFetchError(f"DOB 数据获取失败：{error!r}") from error
 
 
-def _cdn_icon(kind: str, icon: str) -> str:
-    return f"{DOB_CDN}/imgs/webp/T_{kind}_{icon}.webp"
+def _icon_url(kind: str, icon: str) -> str:
+    return f"{DOB_WEB}/imgs/webp/T_{kind}_{icon}.webp"
 
 
 def bot_char_name(char_id: int) -> str:
     """bot 别名库里的角色名，能被指令解析回来。"""
     return id2name_data.get(str(char_id), f"ID:{char_id}")
+
+
+def dob_char_id(name: str) -> int | None:
+    chars = get_tables().char_by_name
+    return _CharRecord.model_validate(chars[name]).id if name in chars else None
 
 
 def char_display_name(char_id: int) -> str:
@@ -283,7 +290,7 @@ def _rows(builds: list[DobBuildInfo], *, by_dps: bool) -> list[BuildRow]:
                 bdid=build.id,
                 char_id=build.charId,
                 char_name=char_display_name(build.charId),
-                head_url=_cdn_icon("Head", record["icon"]) if record else None,
+                head_url=_icon_url("Head", record["icon"]) if record else None,
                 title=build.title,
                 author=build.user.name,
                 author_qq=build.user.qq,
@@ -327,7 +334,7 @@ def _mode(entry: ModSlot) -> Mode:
         id=mod_id,
         level=level,
         name=records.mod_name(mod_id),
-        icon=_cdn_icon("Mod", _ModRecord.model_validate(record).icon) if record is not None else None,
+        icon=_icon_url("Mod", _ModRecord.model_validate(record).icon) if record is not None else None,
         quality=records.mod_quality(mod_id),
     )
 
@@ -338,7 +345,7 @@ def _weapon_detail(record: _WeaponRecord, level: int, refine: int, mods: list[Mo
     return WeaponDetail(
         attribute=WeaponAttribute(atk=0, crd=0.0, cri=0.0, speed=0.0, trigger=0.0),
         currentVolume=0,
-        icon=_cdn_icon("Head", record.icon),
+        icon=_icon_url("Head", record.icon),
         id=record.id,
         level=level,
         modes=[_mode(entry) for entry in padded],
@@ -381,7 +388,7 @@ def _role(engine: DobEngine, settings: _BuildSettings, char_slots: list[ModSlot]
     skill_icons = {skill.name: skill.icon for skill in char.skills if skill.icon}
     base_settings: dict[str, JsonValue] = {
         "charLevel": settings.charLevel,
-        "charSkillLevel": engine.settings["charSkillLevel"],
+        "traces": 0,
         "resonanceGain": 0,
         "meleeWeapon": 0,
         "rangedWeapon": 0,
@@ -410,13 +417,13 @@ def _role(engine: DobEngine, settings: _BuildSettings, char_slots: list[ModSlot]
         skills=[
             RoleSkill(
                 skillId=0,
-                icon=_cdn_icon("Skill", skill_icons[name]) if name in skill_icons else "",
+                icon=_icon_url("Skill", skill_icons[name]) if name in skill_icons else "",
                 level=level,
                 skillName=name,
             )
             for name, level in engine.skill_levels
         ],
-        paint="",
+        paint=f"{DOB_CDN}/img/res/T_Bust_{char.icon}.webp",
         charId=char_id,
         charName=char.name,
         elementIcon="",
@@ -424,7 +431,7 @@ def _role(engine: DobEngine, settings: _BuildSettings, char_slots: list[ModSlot]
         currentVolume=0,
         sumVolume=0,
         level=settings.charLevel,
-        icon="",
+        icon=_icon_url("Head", char.icon),
         gradeLevel=0,
         elementName=char.element,
         modes=modes,

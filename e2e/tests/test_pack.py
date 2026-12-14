@@ -7,8 +7,9 @@ import types
 import asyncio
 import logging
 import zipfile
-from typing import TypedDict
+from typing import Never, TypedDict
 from pathlib import Path
+from collections.abc import Iterator
 
 import pytest
 
@@ -33,7 +34,8 @@ _stub_module("gsuid_core.sv", Plugins=lambda **_kwargs: None)
 if "gsuid_core.bot" not in sys.modules:
     _stub_module("DNAUID.utils.resource.RESOURCE_PATH", DOB_PATH=FIX)
 
-from dna_builder_sdk import DataPackStore  # noqa: E402
+from pydantic import JsonValue  # noqa: E402
+from dna_builder_sdk import DobApiError, DataPackStore, GameDataClient  # noqa: E402
 from dna_builder_sdk.data_pack import DATA_PACK_FORMAT_MAJOR  # noqa: E402
 
 from DNAUID.utils.dob import pack  # noqa: E402
@@ -72,10 +74,15 @@ class _FakeStore(DataPackStore):
         Path(dest).write_bytes(self.packages[filename.removesuffix(".zip")])
 
 
+def _offline(client: GameDataClient, dataset: str, *, page_size: int) -> Never:
+    raise DobApiError("离线")
+
+
 def _use_store(monkeypatch: pytest.MonkeyPatch, cache: Path, remote: list[_RemoteVersion]) -> _FakeStore:
     store = _FakeStore(cache, remote)
+    monkeypatch.setattr(GameDataClient, "iter_all", _offline)
     monkeypatch.setattr(pack, "_store", store)
-    monkeypatch.setattr(pack, "_tables", None)
+    monkeypatch.setattr(pack, "_active", None)
     return store
 
 
@@ -127,7 +134,7 @@ def test_local_unsupported_pack_uses_latest_compatible_cache(tmp_path: Path, mon
     assert store.downloads == []
 
 
-def test_sync_selects_latest_compatible_remote_pack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_offline_modules_use_latest_compatible_remote_pack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store = _use_store(
         monkeypatch,
         tmp_path,
@@ -143,6 +150,38 @@ def test_sync_selects_latest_compatible_remote_pack(tmp_path: Path, monkeypatch:
     assert store.active_version == "1.6.208.10"
     assert store.downloads == ["1.6.208.10.zip"]
     assert 1501 in pack.get_tables().char_by_id
+
+
+def test_module_snapshot_survives_failed_refresh_and_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def pages(client: GameDataClient, dataset: str, *, page_size: int) -> Iterator[dict[str, JsonValue]]:
+        yield {"total": 1, "items": [{"key": "1501", "data": {"id": 1501, "名称": "测试角色"}}]}
+
+    store = _use_store(monkeypatch, tmp_path, [{"version": "1.8.1", "major": DATA_PACK_FORMAT_MAJOR + 1}])
+    with monkeypatch.context() as online:
+        online.setattr(GameDataClient, "iter_all", pages)
+        changed, message = asyncio.run(pack.sync())
+    assert changed and "gameData" in message
+    assert not store.downloads
+    assert not asyncio.run(pack.sync())[0]
+    tables = pack.get_tables()
+    store.remote[0]["version"] = "1.8.2"
+    with pytest.raises(pack.DobPackError, match="离线"):
+        asyncio.run(pack.sync())
+    assert pack.get_tables() is tables
+
+    monkeypatch.setattr(pack, "_active", None)
+    assert pack._load_local()
+    assert pack.get_tables().char_by_id[1501]["名称"] == "测试角色"
+    assert "gameData" in pack.source_line()
+
+    _install(tmp_path, "1.6.208.6", PACK_ZIP.read_bytes())
+    snapshot = pack._snapshot_path()
+    broken = pack._Snapshot.model_validate_json(snapshot.read_bytes())
+    broken.tables["chars"] = {}
+    snapshot.write_text(broken.model_dump_json(), encoding="utf-8")
+    monkeypatch.setattr(pack, "_active", None)
+    assert pack._load_local()
+    assert "1.6.208.6" in pack.source_line()
 
 
 def test_incompatible_download_preserves_loaded_pack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -167,5 +206,8 @@ def test_no_compatible_remote_is_reported(
 ) -> None:
     store = _use_store(monkeypatch, tmp_path, remote)
 
-    assert asyncio.run(pack.ensure_data_ready()) == "DOB 数据包初始化失败：远端没有兼容的数据包，请更新 DNAUID 后重试"
+    reason = asyncio.run(pack.ensure_data_ready())
+    assert reason is not None and "远端没有兼容的数据包" in reason
+    if remote:
+        assert "离线" in reason
     assert store.downloads == []

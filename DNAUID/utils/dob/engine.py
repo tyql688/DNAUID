@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from functools import cached_property
 from contextlib import closing, contextmanager
 from collections.abc import Iterator
 
 from pydantic import BaseModel, JsonValue, TypeAdapter
-from dna_builder_sdk.calc import WasmBackend, build_state
+from dna_builder_sdk.calc import Engine, build_state
 from dna_builder_sdk.calc.gamedata import GameDataTables
 
 
@@ -43,11 +44,8 @@ class _Evaluation(BaseModel):
     error: str | None
 
 
-class _SkillState(BaseModel):
-    skillNames: list[str]
-    skillLevelsFinal: list[int]
-
-
+_SETTINGS = TypeAdapter(dict[str, JsonValue])
+_LEVELS = TypeAdapter(list[tuple[str, int]])
 _PANELS = TypeAdapter(dict[str, dict[str, float]])
 _FIELDS = TypeAdapter(list[SkillField])
 
@@ -57,12 +55,15 @@ class DobEngine:
 
     def __init__(self, char_id: int, settings: dict[str, JsonValue], tables: GameDataTables) -> None:
         self.char_id = char_id
-        self.settings = dict(settings)
-        state = _SkillState.model_validate(build_state(char_id, settings, tables))
-        self.skill_levels = list(zip(state.skillNames, state.skillLevelsFinal))
-        # WASM 消费 settings 中的最终等级；build_state 只返回等级元数据。
-        self.settings["charSkillLevel"] = [level for level in state.skillLevelsFinal[:3]]
-        self._backend = WasmBackend(tables)
+        state = build_state(char_id, settings, tables)
+        self.settings = _SETTINGS.validate_python(state["settings"])
+        self._engine = Engine(state, tables)
+        # 目标函数错误和伤害乘区只在底层结果中提供，和技能等级共用一次 WASM 会话。
+        self._backend = self._engine._wasm_backend()
+
+    @cached_property
+    def skill_levels(self) -> list[tuple[str, int]]:
+        return _LEVELS.validate_python(self._engine.skill_levels_final())
 
     def _evaluate(self, target: str | None = None) -> _Evaluation:
         result = _Evaluation.model_validate(self._backend.evaluate(self.char_id, self.settings, target))

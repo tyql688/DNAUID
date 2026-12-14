@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import math
 import asyncio
 from typing import Literal
 from dataclasses import dataclass
@@ -16,13 +15,9 @@ from .build import WeaponSlot, role_settings
 from .engine import DobEngine, SkillField, open_engine
 from ..api.model import RoleDetail, WeaponDetail
 
-SKILL_MAX_LEVEL = 12
 _ELEMENTS = ("光", "暗", "水", "火", "雷", "风")
 _MAIN_ATTRS = (("攻击", "攻击"), ("生命", "生命"), ("护盾", "护盾"), ("防御", "防御"), ("神智", "最大神智"))
-# 率类属性是 1 起始倍率；范围/耐久/效益按游戏面板上限截断
-_RATE_CAPS = {"技能威力": math.inf, "技能范围": 2.8, "技能耐久": 4.0, "技能效益": 1.75}
-# 0 起始的百分比属性，面板固定显示
-_ZERO_BASED = ("充盈威力", "昂扬", "背水")
+_RATES = ("技能威力", "技能范围", "技能耐久", "技能效益", "充盈威力", "昂扬", "背水")
 # 有值才显示的隐藏属性
 _HIDDEN_ATTRS = tuple(
     sorted(
@@ -93,12 +88,11 @@ def _settle_role(role: RoleDetail, weapons: dict[WeaponSlot, WeaponDetail]) -> P
 def compute_panel(engine: DobEngine, role: RoleDetail, weapons: dict[WeaponSlot, WeaponDetail]) -> PanelView:
     """面板与伤害全部取引擎结算值，这里只负责挑选与格式化。"""
     attrs = engine.char_panel()
-    rates = {key: min(attrs[key], cap) for key, cap in _RATE_CAPS.items()}
     panels = engine.weapon_panels()
     return PanelView(
-        attr_rows=_attr_rows(role, attrs, rates),
+        attr_rows=_attr_rows(role, attrs),
         hidden_rows=_hidden_rows(attrs),
-        compare_rows=_compare_rows(role, attrs, rates),
+        compare_rows=_compare_rows(role, attrs),
         weapons={
             slot: _weapon_view(role, slot, detail, attrs["攻击"], engine, panels) for slot, detail in weapons.items()
         },
@@ -129,23 +123,20 @@ def _main_label(role: RoleDetail, key: str, label: str) -> str:
     return _atk_label(role) if key == "攻击" else label
 
 
-def _attr_rows(role: RoleDetail, attrs: dict[str, float], rates: dict[str, float]) -> list[tuple[str, str]]:
+def _attr_rows(role: RoleDetail, attrs: dict[str, float]) -> list[tuple[str, str]]:
     rows = [(_main_label(role, key, label), _fmt_num(attrs[key])) for key, label in _MAIN_ATTRS]
-    rows += [(key, _fmt_pct(rate * 100)) for key, rate in rates.items()]
-    rows += [(key, _fmt_pct(attrs[key] * 100)) for key in _ZERO_BASED]
+    rows += [(key, _fmt_pct(attrs[key] * 100)) for key in _RATES]
     return rows
 
 
 def _hidden_rows(attrs: dict[str, float]) -> list[tuple[str, str]]:
-    hp, defense, shield, reduce = attrs["生命"], attrs["防御"], attrs["护盾"], attrs["减伤"]
     rows = [
         ("增伤", _fmt_pct(attrs["增伤"] * 100)),
         ("技能伤害", _fmt_pct(attrs["技能伤害"] * 100)),
-        ("减伤", _fmt_pct(reduce * 100)),
+        ("减伤", _fmt_pct(attrs["减伤"] * 100)),
     ]
-    if hp > 0 and defense >= 0:
-        ehp = (hp / (1 - defense / (300 + defense)) + shield) / (1 - reduce)
-        rows.append(("有效生命", _fmt_num(ehp)))
+    if attrs["生命"] > 0 and attrs["防御"] >= 0:
+        rows.append(("有效生命", _fmt_num(attrs["有效生命"])))
     rows += [(key, _fmt_pct(attrs[key] * 100)) for key in _HIDDEN_ATTRS if key in attrs and abs(attrs[key]) > 1e-11]
     return rows
 
@@ -155,7 +146,7 @@ def _base_rate(text: str) -> str:
     return f"{float(raw):.0f}%" if raw.replace(".", "", 1).isdigit() else "100%"
 
 
-def _compare_rows(role: RoleDetail, attrs: dict[str, float], rates: dict[str, float]) -> list[tuple[str, str, str]]:
+def _compare_rows(role: RoleDetail, attrs: dict[str, float]) -> list[tuple[str, str, str]]:
     """伤害区块的「基础 → 最终」：基础取官方裸值，最终取引擎结算。"""
     base = role.attribute
     base_main = {"攻击": base.atk, "生命": base.maxHp, "护盾": base.maxES, "防御": base.defense, "神智": base.maxSp}
@@ -164,12 +155,14 @@ def _compare_rows(role: RoleDetail, attrs: dict[str, float], rates: dict[str, fl
         "技能范围": base.skillRange,
         "技能耐久": base.skillSustain,
         "技能效益": base.skillEfficiency,
+        "充盈威力": "100%",
+        "昂扬": "0%",
+        "背水": "0%",
     }
     rows = [
         (_main_label(role, key, label), f"{base_main[key]:,.2f}", f"{attrs[key]:,.1f}") for key, label in _MAIN_ATTRS
     ]
-    rows += [(key, _base_rate(base_rates[key]), f"{rate * 100:.0f}%") for key, rate in rates.items()]
-    rows += [(key, "0%", f"{attrs[key] * 100:.0f}%") for key in _ZERO_BASED]
+    rows += [(key, _base_rate(base_rates[key]), f"{attrs[key] * 100:.0f}%") for key in _RATES]
     return rows
 
 
@@ -219,7 +212,7 @@ def _skill_views(engine: DobEngine, role: RoleDetail) -> list[SkillView]:
     views = [
         SkillView(
             name=skill.skillName,
-            level=min(max(skill.level, 1), SKILL_MAX_LEVEL),
+            level=skill.level,
             rows=[(field.name, _fmt_field(field)) for field in fields],
         )
         for skill in role.skills

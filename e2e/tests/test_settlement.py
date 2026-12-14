@@ -121,10 +121,10 @@ def _weapon(weapon_id: int, modes: Sequence[list[int] | None], atk: int) -> Weap
 _MELEE = _weapon(10399, MELEE_MODS, atk=500)
 _RANGED = _weapon(20510, RANGED_MODS, atk=400)
 CASES: dict[str, tuple[RoleDetail, dict[WeaponSlot, WeaponDetail]]] = {
-    "A_full12": (_role([12, 12, 12]), {WeaponSlot.MELEE: _MELEE, WeaponSlot.RANGED: _RANGED}),
-    "B_lowskill_trace3": (_role([7, 9, 12], grade_level=3), {WeaponSlot.MELEE: _MELEE, WeaponSlot.RANGED: _RANGED}),
+    "A_full12": (_role([12, 12, 12], grade_level=7), {WeaponSlot.MELEE: _MELEE, WeaponSlot.RANGED: _RANGED}),
+    "B_lowskill_trace3": (_role([7, 9, 11], grade_level=3), {WeaponSlot.MELEE: _MELEE, WeaponSlot.RANGED: _RANGED}),
     "C_conweapon": (
-        _role([12, 12, 12], con_weapon_id=150101),
+        _role([12, 12, 12], grade_level=6, con_weapon_id=150101),
         {
             WeaponSlot.MELEE: _MELEE,
             WeaponSlot.RANGED: _RANGED,
@@ -136,7 +136,7 @@ CASES: dict[str, tuple[RoleDetail, dict[WeaponSlot, WeaponDetail]]] = {
 
 def use_fixture_pack() -> None:
     pack._store = DataPackStore(cache_dir=str(FIX))
-    pack._tables = None
+    pack._active = None
     assert pack._load_local()
 
 
@@ -156,7 +156,7 @@ def run_case(name: str) -> dict:
 @pytest.fixture(autouse=True)
 def _fixture_pack(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(pack, "_store", DataPackStore(cache_dir=str(FIX)))
-    monkeypatch.setattr(pack, "_tables", None)
+    monkeypatch.setattr(pack, "_active", None)
     assert pack._load_local()
 
 
@@ -239,6 +239,10 @@ def test_dob_build_and_board(monkeypatch: pytest.MonkeyPatch, variant: str) -> N
     card = asyncio.run(service.synthesize_build("sdk040"))
     assert card is not None
     assert (card.role.charName, card.role.level) == ("莉兹贝尔", 80)
+    assert service.dob_char_id(card.role.charName) == card.role.charId
+    assert service.dob_char_id("未知角色") is None
+    assert card.role.paint.startswith("https://cdn.dna-builder.cn/img/res/T_Bust_")
+    assert card.role.skills[0].icon.startswith("https://dna-builder.cn/imgs/webp/T_Skill_")
     assert [mode.id for mode in card.role.modes] == [
         51463,
         51768,
@@ -252,15 +256,37 @@ def test_dob_build_and_board(monkeypatch: pytest.MonkeyPatch, variant: str) -> N
     ]
     assert card.panel.weapons[WeaponSlot.MELEE].detail.id == 10399
     assert card.panel.weapons[WeaponSlot.RANGED].detail.id == 20510
-    assert (card.target_fn, card.target_value) == ("角色::攻击!", "6158")
+    assert (card.target_fn, card.target_value) == ("角色::攻击!", "6298")
     view = card.panel
+    assert ("技能威力", "100%", "458%") in view.compare_rows
     want = json.loads(EXPECTED_PATH.read_text(encoding="utf-8"))["A_full12"]
     assert [list(row) for row in view.attr_rows] == want["attr_rows"]
     boards = asyncio.run(service.fetch_boards())
     assert len(boards) == 1
     assert [(row.bdid, row.score) for row in boards[0].rows] == [
-        ("sdk040", service.BuildScore(target_fn="角色::攻击!", dps=6158))
+        ("sdk040", service.BuildScore(target_fn="角色::攻击!", dps=6298))
     ]
+
+
+@pytest.mark.parametrize(
+    ("trace_settings", "levels", "damage"),
+    [
+        ({"traces": 3}, [7, 9, 11], "634.0%×3+1555.0%"),
+        ({"traceOffRoots": [3, 5, 7]}, [5, 9, 10], "514.0%×3+1259.0%"),
+    ],
+)
+def test_dob_skill_levels_and_damage(
+    monkeypatch: pytest.MonkeyPatch, trace_settings: dict[str, JsonValue], levels: list[int], damage: str
+) -> None:
+    _serve_build(
+        monkeypatch,
+        {"meleeWeapon": 0, "rangedWeapon": 0, "auraMod": 0, "charSkillLevel": [5, 9, 10], **trace_settings},
+    )
+    card = asyncio.run(service.synthesize_build("sdk040"))
+    assert card is not None
+    assert [skill.level for skill in card.role.skills[:3]] == levels
+    assert [skill.level for skill in card.panel.skills[:3]] == levels
+    assert ("伤害", damage) in card.panel.skills[0].rows
 
 
 def test_dob_invalid_weapon_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -290,10 +316,10 @@ def test_dob_empty_variant_keeps_empty_slots(
     card = asyncio.run(service.synthesize_build("sdk040"))
     assert card is not None
     assert [mode.id for mode in card.role.modes] == [-1] * 8 + [51765]
-    assert card.target_value == "2575"
-    assert ("光属性攻击", "2,575.7") in card.panel.attr_rows
+    assert card.target_value == "2681"
+    assert ("光属性攻击", "2,681.1") in card.panel.attr_rows
     boards = asyncio.run(service.fetch_boards())
-    assert boards[0].rows[0].score == service.BuildScore(target_fn="角色::攻击!", dps=2576)
+    assert boards[0].rows[0].score == service.BuildScore(target_fn="角色::攻击!", dps=2681)
 
 
 def test_failed_calculation_has_no_dps_rank(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -324,10 +350,11 @@ def test_failed_calculation_has_no_dps_rank(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_role_without_equipment_has_no_default_mods() -> None:
-    role = _role([12, 12, 12]).model_copy(update={"modes": []})
+    role = _role([10, 10, 10]).model_copy(update={"modes": []})
     view = asyncio.run(settle_role(role, {}))
     assert view.weapons == {}
     assert ("技能威力", "100%") in view.attr_rows
+    assert ("充盈威力", "100%", "100%") in view.compare_rows
 
 
 # 改结算口径后重新生成期望：python e2e/tests/test_settlement.py --update，再逐项核对 diff

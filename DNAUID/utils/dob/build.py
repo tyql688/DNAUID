@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from pydantic import JsonValue
+from pydantic import BaseModel, JsonValue, TypeAdapter
 
 from gsuid_core.logger import logger
 
 from . import records
+from .pack import get_tables
 from .engine import DobBuildError
 from ..api.model import Mode, RoleDetail, WeaponDetail
 
@@ -19,6 +20,29 @@ class WeaponSlot(StrEnum):
 
 # 角色 modes：前 8 个是角色槽，其后是中枢
 _CHAR_SLOTS = 8
+
+
+class _TraceEffect(BaseModel):
+    grade: int
+    attrs: dict[str, JsonValue]
+
+
+_TRACE_EFFECTS = TypeAdapter(list[_TraceEffect])
+
+
+def _base_skill_levels(role: RoleDetail) -> list[JsonValue]:
+    # 展柜给出含溯源的等级，WASM 在基础等级上按已解锁根源加成。
+    levels = [skill.level for skill in role.skills[:3]]
+    table = get_tables().trace_effects_table()
+    key = str(role.charId)
+    effects = _TRACE_EFFECTS.validate_python(table[key]) if key in table else []
+    for effect in effects:
+        if effect.grade > role.gradeLevel:
+            continue
+        for index, stat in enumerate(("E技能等级", "Q技能等级", "P技能等级")[: len(levels)]):
+            if stat in effect.attrs and isinstance(bonus := effect.attrs[stat], int):
+                levels[index] -= bonus
+    return [max(1, level) for level in levels]
 
 
 def _mod_pairs(modes: list[Mode], missing: list[str]) -> list[JsonValue]:
@@ -55,8 +79,8 @@ def role_settings(role: RoleDetail, weapons: dict[WeaponSlot, WeaponDetail]) -> 
     skill = weapons.get(WeaponSlot.SKILL)
     settings: dict[str, JsonValue] = {
         "charLevel": role.level,
-        # 官方技能等级已包含溯源加成。
-        "charSkillLevel": [skill.level for skill in role.skills[:3]],
+        "traces": role.gradeLevel,
+        "charSkillLevel": _base_skill_levels(role),
         "auraMod": 0,
         "charMods": _mod_pairs(role.modes[:_CHAR_SLOTS], missing),
         "meleeMods": _mod_pairs(melee.modes if melee else [], missing),

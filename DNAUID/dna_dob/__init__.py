@@ -9,13 +9,13 @@ from gsuid_core.logger import logger
 from gsuid_core.models import Event
 from gsuid_core.utils.image.convert import convert_img
 
-from .service import DobFetchError, fetch_boards, bot_char_name, synthesize_build, fetch_char_builds
+from .service import DobFetchError, dob_char_id, fetch_boards, bot_char_name, synthesize_build, fetch_char_builds
 from .board_card import draw_board_card, draw_build_list_card
 from .build_card import draw_build_card
 from ..utils.dob.pack import DobPackError, sync, describe, check_update, ensure_data_ready
 from ..utils.dob.engine import DobBuildError
 from ..dna_config.prefix import dna_prefix
-from ..utils.name_convert import char_name_to_char_id
+from ..utils.name_convert import alias_to_char_name, char_name_to_char_id
 from ..utils.constants.constants import PATTERN
 
 sv_dob_board = SV("dnaDOB榜单")
@@ -70,22 +70,28 @@ async def send_char_builds_bare(bot: Bot, ev: Event) -> None:
 async def _char_builds_flow(bot: Bot, ev: Event, *, own_namespace: bool) -> None:
     name = ev.regex_dict["char"].strip()
     found = char_name_to_char_id(name)
-    if found is None:
-        if own_namespace:
-            await bot.send(f"未找到角色【{name}】")
-        return
     hint = await ensure_data_ready()
     if hint:
-        await bot.send(hint)
+        if own_namespace or found is not None:
+            await bot.send(hint)
         return
-    char_id = int(found)
+    if found is None:
+        alias = alias_to_char_name(name)
+        char_name = alias if alias is not None else name
+        char_id = dob_char_id(char_name)
+        if char_id is None:
+            if own_namespace:
+                await bot.send(f"未找到角色【{name}】")
+            return
+    else:
+        char_id = int(found)
+        char_name = bot_char_name(char_id)
     try:
         rows = await fetch_char_builds(char_id)
     except DobFetchError as error:
         logger.warning(f"[DOB] 角色 {char_id} 构筑列表获取失败: {error!r}")
         await bot.send("构筑列表获取失败，请稍后再试")
         return
-    char_name = bot_char_name(char_id)
     if not rows:
         await bot.send(f"【{char_name}】暂无构筑")
         return
